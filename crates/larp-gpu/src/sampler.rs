@@ -85,7 +85,7 @@ impl Fields {
             AddressW: D3D12_TEXTURE_ADDRESS_MODE(self.address[2] as i32),
             MipLODBias: bias,
             MaxAnisotropy: if aniso {
-                raised(self.anisotropy.clamp(1, 16), true, anisotropy_floor())
+                effective_anisotropy(self.anisotropy.clamp(1, 16), true, anisotropy_floor(), anisotropy_cap())
             } else {
                 1
             },
@@ -278,6 +278,24 @@ fn parse_floor(text: Option<&str>) -> Option<u32> {
     (2..=16).contains(&n).then_some(n)
 }
 
+/// Optional upper cap on anisotropic filtering (`LARP_MAX_ANISOTROPY=1..=16`,
+/// or `0`/unset for off). Overrides the AMD 16x floor when set.
+pub(crate) fn anisotropy_cap() -> Option<u32> {
+    static CAP: OnceLock<Option<u32>> = OnceLock::new();
+    *CAP.get_or_init(|| {
+        let cap = parse_cap(std::env::var("LARP_MAX_ANISOTROPY").ok().as_deref());
+        if let Some(n) = cap {
+            tracing::info!("samplers: anisotropic filtering capped at {n}x (LARP_MAX_ANISOTROPY)");
+        }
+        cap
+    })
+}
+
+fn parse_cap(text: Option<&str>) -> Option<u32> {
+    let n: u32 = text?.trim().trim_end_matches(['x', 'X']).parse().ok()?;
+    (1..=16).contains(&n).then_some(n)
+}
+
 /// The level a sampler filters at on the host: the title's `level`, raised
 /// to `floor` when the sampler is anisotropic (its filter says so and its
 /// level is over 1).
@@ -285,6 +303,18 @@ pub(crate) fn raised(level: u32, anisotropic: bool, floor: Option<u32>) -> u32 {
     match floor {
         Some(n) if anisotropic && level > 1 => level.max(n).min(16),
         _ => level,
+    }
+}
+
+/// Effective anisotropy after applying `floor` (`LARP_ANISOTROPY`) and
+/// optional `cap` (`LARP_MAX_ANISOTROPY`, which overrides `floor` when lower).
+pub(crate) fn effective_anisotropy(level: u32, anisotropic: bool, floor: Option<u32>, cap: Option<u32>) -> u32 {
+    if !anisotropic {
+        return level;
+    }
+    match cap {
+        Some(c) => level.min(c).max(1),
+        None => raised(level, true, floor),
     }
 }
 
@@ -310,5 +340,19 @@ mod anisotropy_tests {
         assert_eq!(raised(16, true, Some(8)), 16);
         assert_eq!(raised(1, true, Some(16)), 1);
         assert_eq!(raised(4, false, Some(16)), 4);
+    }
+
+    #[test]
+    fn anisotropy_cap_parses_and_overrides_floor() {
+        assert_eq!(super::parse_cap(None), None);
+        assert_eq!(super::parse_cap(Some("0")), None);
+        assert_eq!(super::parse_cap(Some("1")), Some(1));
+        assert_eq!(super::parse_cap(Some(" 4x ")), Some(4));
+        assert_eq!(super::parse_cap(Some("17")), None);
+        assert_eq!(super::effective_anisotropy(8, true, Some(16), Some(4)), 4);
+        assert_eq!(super::effective_anisotropy(2, true, Some(16), Some(4)), 2);
+        assert_eq!(super::effective_anisotropy(8, true, Some(16), Some(1)), 1);
+        assert_eq!(super::effective_anisotropy(8, true, Some(16), None), 16);
+        assert_eq!(super::effective_anisotropy(4, false, Some(16), Some(2)), 4);
     }
 }

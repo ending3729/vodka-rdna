@@ -109,7 +109,9 @@ pub(crate) fn prime(device: &ID3D12Device) {
 /// made.
 pub(crate) fn places(device: &ID3D12Device, samplers: &[StaticSampler]) -> Vec<u8> {
     let mut name = ordered_places(device, samplers);
-    name.extend(raised_tag(samplers, crate::sampler::anisotropy_floor()));
+    let floor = crate::sampler::anisotropy_floor();
+    let cap = crate::sampler::anisotropy_cap();
+    name.extend(raised_tag_with(samplers, floor, cap));
     name
 }
 
@@ -120,23 +122,38 @@ fn anisotropic(filter: u32) -> bool {
 }
 
 /// The level a static sampler filters at on the host (`LARP_ANISOTROPY`
-/// raises the anisotropic ones).
+/// raises the anisotropic ones; `LARP_MAX_ANISOTROPY` caps them).
 pub(crate) fn host_anisotropy(filter: u32, level: u32) -> u32 {
-    crate::sampler::raised(level, anisotropic(filter), crate::sampler::anisotropy_floor())
+    crate::sampler::effective_anisotropy(
+        level,
+        anisotropic(filter),
+        crate::sampler::anisotropy_floor(),
+        crate::sampler::anisotropy_cap(),
+    )
 }
 
-/// What a blob's name takes when `LARP_ANISOTROPY` changes one of its
-/// pipeline's samplers: such a pipeline has another root signature, so its
-/// saved blob is another file, and the blobs saved without the switch stay
-/// good for a start without it. Empty when nothing changes.
+/// What a blob's name takes when `LARP_ANISOTROPY` / `LARP_MAX_ANISOTROPY`
+/// changes one of its pipeline's samplers.
 fn raised_tag(samplers: &[StaticSampler], floor: Option<u32>) -> Vec<u8> {
+    raised_tag_with(samplers, floor, None)
+}
+
+fn raised_tag_with(samplers: &[StaticSampler], floor: Option<u32>, cap: Option<u32>) -> Vec<u8> {
     let changed = samplers
         .iter()
-        .any(|s| crate::sampler::raised(s.max_anisotropy, anisotropic(s.filter), floor) != s.max_anisotropy);
-    match floor {
-        Some(n) if changed => [b"anisotropy at least".as_slice(), &n.to_le_bytes()].concat(),
-        _ => Vec::new(),
+        .any(|s| crate::sampler::effective_anisotropy(s.max_anisotropy, anisotropic(s.filter), floor, cap) != s.max_anisotropy);
+    if !changed {
+        return Vec::new();
     }
+    let mut tag = Vec::new();
+    if let Some(n) = cap {
+        tag.extend_from_slice(b"anisotropy at most");
+        tag.extend_from_slice(&n.to_le_bytes());
+    } else if let Some(n) = floor {
+        tag.extend_from_slice(b"anisotropy at least");
+        tag.extend_from_slice(&n.to_le_bytes());
+    }
+    tag
 }
 
 /// [`places`] without `LARP_ANISOTROPY`'s tag.
