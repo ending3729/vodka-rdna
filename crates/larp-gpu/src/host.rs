@@ -1823,6 +1823,7 @@ fn create() -> windows::core::Result<Host> {
             let asked = std::env::var("LARP_HOST_WAVE").ok().and_then(|v| v.trim().parse::<u32>().ok());
             larp_shader::emit::set_host_max_wave(asked.filter(|w| *w == 32 || *w == 64).unwrap_or(o1.WaveLaneCountMax));
         }
+        crate::vrs::init(&device);
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
@@ -7022,6 +7023,9 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             crate::passes::watch(&list);
             let list7 = list.cast::<ID3D12GraphicsCommandList7>()?;
+            if open {
+                crate::vrs::apply(&list7, is_compute);
+            }
             Ok(HostList {
                 list,
                 list7,
@@ -11545,6 +11549,7 @@ impl HostList {
         if let Err(e) = self.open_side(LEASE_LIST, &self.list) {
             fail(format_args!("a host command list did not reset ({e})"));
         }
+        crate::vrs::apply(&self.list7, self.compute);
     }
 
     /// Once the list's last submission finished, with the list closed: what
