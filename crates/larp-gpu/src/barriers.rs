@@ -320,6 +320,60 @@ pub(crate) fn made_in(layout: u32, depth_unordered: bool) -> u32 {
     }
 }
 
+/// Whether legacy `ResourceBarrier` transitions use tight stage-scoped
+/// `sync`/`access` masks instead of `SYNC_ALL`/`ACCESS_COMMON` (default on;
+/// `LARP_TIGHT_TRANSITION=0` reverts to `SYNC_ALL`/`ACCESS_COMMON`).
+fn tight_transition_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !matches!(std::env::var("LARP_TIGHT_TRANSITION").ok().as_deref().map(str::trim), Some("0" | "off")))
+}
+
+/// Maps a legacy `D3D12_RESOURCE_STATES` texture state to the minimal
+/// Enhanced Barriers `(sync, access)` pair per the DirectX Enhanced Barriers
+/// specification. `COMMON` (0) and unrecognized bits fall back conservatively
+/// to `(SYNC_ALL, ACCESS_COMMON)`.
+pub(crate) fn state_sync_access(state: u32) -> (u32, u32) {
+    const SYNC_RESOLVE: u32 = 0x400;
+    const ACCESS_RENDER_TARGET: u32 = 0x8;
+    const ACCESS_DEPTH_STENCIL_READ: u32 = 0x40;
+    const ACCESS_RESOLVE_DEST: u32 = 0x1000;
+    const ACCESS_RESOLVE_SOURCE: u32 = 0x2000;
+    const ACCESS_SHADING_RATE_SOURCE: u32 = 0x10000;
+
+    let s = crate::host::texture_state(state);
+    if s == 0 {
+        return (SYNC_ALL, ACCESS_COMMON);
+    }
+    const KNOWN: &[(u32, u32, u32)] = &[
+        (0x4, SYNC_RENDER_TARGET, ACCESS_RENDER_TARGET),
+        (0x8, SYNC_ALL_SHADING, ACCESS_UNORDERED_ACCESS),
+        (0x10, SYNC_DEPTH_STENCIL, ACCESS_DEPTH_STENCIL_WRITE),
+        (0x20, SYNC_DEPTH_STENCIL, ACCESS_DEPTH_STENCIL_READ),
+        (0x40, SYNC_VERTEX_SHADING | SYNC_COMPUTE_SHADING, ACCESS_SHADER_RESOURCE),
+        (0x80, SYNC_PIXEL_SHADING, ACCESS_SHADER_RESOURCE),
+        (0x400, SYNC_COPY, ACCESS_COPY_DEST),
+        (0x800, SYNC_COPY, ACCESS_COPY_SOURCE),
+        (0x1000, SYNC_RESOLVE, ACCESS_RESOLVE_DEST),
+        (0x2000, SYNC_RESOLVE, ACCESS_RESOLVE_SOURCE),
+        (0x100_0000, SYNC_PIXEL_SHADING, ACCESS_SHADING_RATE_SOURCE),
+    ];
+    let mut sync = 0u32;
+    let mut access = 0u32;
+    let mut rem = s;
+    for &(bit, sy, ac) in KNOWN {
+        if rem & bit != 0 {
+            sync |= sy;
+            access |= ac;
+            rem &= !bit;
+        }
+    }
+    if rem != 0 || sync == 0 {
+        (SYNC_ALL, ACCESS_COMMON)
+    } else {
+        (sync, access)
+    }
+}
+
 /// A legacy resource state the title creates a texture in, as the layout
 /// the enhanced barriers specification gives a texture created in it.
 pub(crate) fn state_layout(state: u32) -> u32 {
@@ -1701,9 +1755,16 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
 /// title entry is ([`title_groups`]). A title texture is driven by
 /// enhanced barriers alone.
 pub(crate) fn title_transition(list: &HostList, resource: usize, subresource: u32, before: u32, after: u32) {
+    let (sync, access) = if tight_transition_enabled() {
+        let (sb, ab) = state_sync_access(before);
+        let (sa, aa) = state_sync_access(after);
+        ([sb, sa], [ab, aa])
+    } else {
+        ([SYNC_ALL, SYNC_ALL], [ACCESS_COMMON, ACCESS_COMMON])
+    };
     let record = TextureRecord {
-        sync: [SYNC_ALL, SYNC_ALL],
-        access: [ACCESS_COMMON, ACCESS_COMMON],
+        sync,
+        access,
         layout: [state_layout(before), state_layout(after)],
         resource,
         sub: [subresource, 0, 0, 0, 0, 0],
@@ -2651,5 +2712,25 @@ mod copy_source_layout_tests {
         assert_eq!(d.sync, [SYNC_COMPUTE_SHADING, SYNC_COPY]);
         assert_eq!(d.access, [ACCESS_SHADER_RESOURCE, ACCESS_COPY_DEST]);
         assert_eq!(d.layout, [27, LAYOUT_COPY_DEST]);
+    }
+
+    #[test]
+    fn tight_state_sync_access_maps_known_and_fallback_states() {
+        assert_eq!(state_sync_access(0), (SYNC_ALL, ACCESS_COMMON));
+        assert_eq!(state_sync_access(0x4), (SYNC_RENDER_TARGET, 0x8));
+        assert_eq!(state_sync_access(0x10), (SYNC_DEPTH_STENCIL, ACCESS_DEPTH_STENCIL_WRITE));
+        assert_eq!(state_sync_access(0x80), (SYNC_PIXEL_SHADING, ACCESS_SHADER_RESOURCE));
+        assert_eq!(
+            state_sync_access(0xc0),
+            (SYNC_VERTEX_SHADING | SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING, ACCESS_SHADER_RESOURCE)
+        );
+        assert_eq!(state_sync_access(0x400), (SYNC_COPY, ACCESS_COPY_DEST));
+        // Combined read states (DEPTH_READ | PIXEL_SRV | COPY_SOURCE)
+        assert_eq!(
+            state_sync_access(0x20 | 0x80 | 0x800),
+            (SYNC_DEPTH_STENCIL | SYNC_PIXEL_SHADING | SYNC_COPY, 0x40 | ACCESS_SHADER_RESOURCE | ACCESS_COPY_SOURCE)
+        );
+        // Unknown bit falls back conservatively to (SYNC_ALL, ACCESS_COMMON)
+        assert_eq!(state_sync_access(0x8000_0000), (SYNC_ALL, ACCESS_COMMON));
     }
 }
