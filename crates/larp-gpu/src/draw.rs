@@ -3301,6 +3301,7 @@ impl State {
                 dsv.as_ref().map(std::ptr::from_ref),
             )
         };
+        crate::vrs::apply_for_target(&list.list7, list.compute, self.depth != 0);
         self.scratch.rtvs = rtvs;
     }
 
@@ -3457,7 +3458,7 @@ impl State {
         if let Some([min, max]) = self.depth_bounds {
             crate::draw::depth_bounds(list, min, max);
         }
-        crate::vrs::apply(&list.list7, list.compute);
+        crate::vrs::apply_for_target(&list.list7, list.compute, self.targets_set && self.depth != 0);
     }
 
     /// The user-data value of a root argument, as translated shaders read
