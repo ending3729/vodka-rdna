@@ -132,12 +132,13 @@ pub(crate) fn host_anisotropy(filter: u32, level: u32) -> u32 {
     )
 }
 
-/// What a blob's name takes when `LARP_ANISOTROPY` / `LARP_MAX_ANISOTROPY`
-/// changes one of its pipeline's samplers.
+#[cfg(test)]
 fn raised_tag(samplers: &[StaticSampler], floor: Option<u32>) -> Vec<u8> {
     raised_tag_with(samplers, floor, None)
 }
 
+/// What a blob's name takes when `LARP_ANISOTROPY` / `LARP_MAX_ANISOTROPY`
+/// changes one of its pipeline's samplers.
 fn raised_tag_with(samplers: &[StaticSampler], floor: Option<u32>, cap: Option<u32>) -> Vec<u8> {
     let changed = samplers
         .iter()
@@ -392,6 +393,10 @@ mod anisotropy_tests {
         let tag = raised_tag(&[linear(), four()], Some(16));
         assert!(!tag.is_empty() && tag != raised_tag(&[four()], Some(8)));
         assert!(raised_tag(&[four()], Some(4)).is_empty());
+        let cap_tag = raised_tag_with(&[four()], Some(16), Some(2));
+        assert!(!cap_tag.is_empty() && cap_tag != raised_tag(&[four()], Some(16)));
+        assert!(raised_tag_with(&[four()], Some(16), Some(4)).is_empty());
+        assert!(raised_tag_with(&[linear()], Some(16), Some(2)).is_empty());
         let mut levels: Vec<u32> = TITLE.iter().filter(|w| anisotropic(w[0])).map(|w| w[5]).collect();
         levels.sort_unstable();
         assert_eq!(levels, vec![2, 4, 4, 4, 8]);

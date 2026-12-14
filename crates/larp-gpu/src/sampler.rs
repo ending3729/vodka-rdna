@@ -273,9 +273,14 @@ pub(crate) fn anisotropy_floor() -> Option<u32> {
     })
 }
 
-fn parse_floor(text: Option<&str>) -> Option<u32> {
+/// Parses an anisotropy level (`min..=16`, optionally suffixed with `x`/`X`).
+fn parse_level(text: Option<&str>, min: u32) -> Option<u32> {
     let n: u32 = text?.trim().trim_end_matches(['x', 'X']).parse().ok()?;
-    (2..=16).contains(&n).then_some(n)
+    (min..=16).contains(&n).then_some(n)
+}
+
+fn parse_floor(text: Option<&str>) -> Option<u32> {
+    parse_level(text, 2)
 }
 
 /// Optional upper cap on anisotropic filtering (`LARP_MAX_ANISOTROPY=1..=16`,
@@ -292,8 +297,7 @@ pub(crate) fn anisotropy_cap() -> Option<u32> {
 }
 
 fn parse_cap(text: Option<&str>) -> Option<u32> {
-    let n: u32 = text?.trim().trim_end_matches(['x', 'X']).parse().ok()?;
-    (1..=16).contains(&n).then_some(n)
+    parse_level(text, 1)
 }
 
 /// The level a sampler filters at on the host: the title's `level`, raised
@@ -307,7 +311,7 @@ pub(crate) fn raised(level: u32, anisotropic: bool, floor: Option<u32>) -> u32 {
 }
 
 /// Effective anisotropy after applying `floor` (`LARP_ANISOTROPY`) and
-/// optional `cap` (`LARP_MAX_ANISOTROPY`, which overrides `floor` when lower).
+/// optional `cap` (`LARP_MAX_ANISOTROPY`, which overrides `floor` when set).
 pub(crate) fn effective_anisotropy(level: u32, anisotropic: bool, floor: Option<u32>, cap: Option<u32>) -> u32 {
     if !anisotropic {
         return level;

@@ -3457,6 +3457,7 @@ impl State {
         if let Some([min, max]) = self.depth_bounds {
             crate::draw::depth_bounds(list, min, max);
         }
+        crate::vrs::apply(&list.list7, list.compute);
     }
 
     /// The user-data value of a root argument, as translated shaders read

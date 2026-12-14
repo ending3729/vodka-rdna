@@ -94,7 +94,7 @@ pub(crate) fn apply(list7: &ID3D12GraphicsCommandList7, compute: bool) {
     if compute {
         return;
     }
-    if let Some(rate) = *ACTIVE_RATE.get_or_init(|| None) {
+    if let Some(rate) = ACTIVE_RATE.get().copied().flatten() {
         // SAFETY: `list7` is an open direct graphics command list (`ID3D12GraphicsCommandList7`
         // inherits `ID3D12GraphicsCommandList5::RSSetShadingRate`), and `None` combiners
         // selects `[PASSTHROUGH, PASSTHROUGH]`.
