@@ -6111,6 +6111,14 @@ mod registry_tests {
         assert_eq!(shard_index(0x1234_5000, 4), shard_index(0x1234_5000, 4));
         assert!(shard_index(0x1234_5000, 4) < 4);
         assert_eq!(shard_index(0x1234_5000, 1), 0);
+        // Golden splitmix indices. The pre-#3618 xor hash maps 0x3000 to
+        // reader 1 of 2 and every 64 KiB-aligned address below to reader 0.
+        assert_eq!(shard_index(0x1000, 2), 1);
+        assert_eq!(shard_index(0x2000, 2), 0);
+        assert_eq!(shard_index(0x3000, 2), 0);
+        assert_eq!(shard_index(0x1234_5000, 4), 1);
+        assert_eq!(shard_index(0x1000_0000, 2), 1);
+        assert_eq!(shard_index(0x1000_0000 + 0x1_0000, 2), 0);
         // 64 KiB-aligned textures of one 16 MiB range reach every reader.
         for count in [2, 3, 4] {
             let mut seen = vec![false; count];
@@ -6135,11 +6143,9 @@ mod registry_tests {
         }
         // Drain the second shard first. Same-address events and collisions
         // both retain their original order, independently of the first.
-        for index in [1, 0] {
-            let expected: Vec<usize> =
-                (0..events.len()).filter(|&i| shard_index(events[i].address, shards.len()) == index).collect();
+        for (index, expected) in [(1, &[0, 3, 5][..]), (0, &[1, 2, 4][..])] {
             assert_eq!(lock(&shards[index].waiting).len(), expected.len());
-            for i in expected {
+            for &i in expected {
                 assert!(Arc::ptr_eq(&shards[index].pop(), &events[i]));
             }
         }
